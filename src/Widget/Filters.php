@@ -372,8 +372,14 @@ class Filters extends WP_Widget {
 		$tmp_options_active      = [];
 		$tmp_options_all         = [];
 
-		$current_values = isset( $_chosen_attributes[ $taxonomy ]['terms'] ) ? $_chosen_attributes[ $taxonomy ]['terms'] : array();
-		$filter_name    = 'filter_' . str_replace( 'pa_', '', $taxonomy );
+		$current_values     = isset( $_chosen_attributes[ $taxonomy ]['terms'] ) ? $_chosen_attributes[ $taxonomy ]['terms'] : array();
+		$filter_name        = 'filter_' . str_replace( 'pa_', '', $taxonomy );
+		$base_page_url      = $this->get_current_page_url();
+		$base_filter_link   = remove_query_arg( $filter_name, $base_page_url );
+		$current_term_slug  = $this->get_current_term_slug();
+		$base_filter_values = isset( $_GET[ $filter_name ] ) ? explode( ',', wc_clean( wp_unslash( $_GET[ $filter_name ] ) ) ) : array(); // WPCS: input var ok, CSRF ok.
+		$base_filter_values = array_map( 'sanitize_title', $base_filter_values );
+		$query_type_key     = 'query_type_' . sanitize_title( str_replace( 'pa_', '', $taxonomy ) );
 
 		arsort( $term_counts );
 
@@ -385,19 +391,18 @@ class Filters extends WP_Widget {
 
 			$option_is_set = in_array( $term->slug, $current_values, true );
 
-			$current_filter = isset( $_GET[ $filter_name ] ) ? explode( ',', wc_clean( wp_unslash( $_GET[ $filter_name ] ) ) ) : array(); // WPCS: input var ok, CSRF ok.
-			$current_filter = array_map( 'sanitize_title', $current_filter );
+			$current_filter = $base_filter_values;
 
 			if ( ! in_array( $term->slug, $current_filter, true ) ) {
 				$current_filter[] = $term->slug;
 			}
 
-			$link = remove_query_arg( $filter_name, $this->get_current_page_url() );
+			$link = $base_filter_link;
 
 			// Add current filters to URL.
 			foreach ( $current_filter as $key => $value ) {
 				// Exclude query arg for current term archive term.
-				if ( $value === $this->get_current_term_slug() ) {
+				if ( $value === $current_term_slug ) {
 					unset( $current_filter[ $key ] );
 				}
 
@@ -413,7 +418,7 @@ class Filters extends WP_Widget {
 
 				// Add Query type Arg to URL.
 				if ( ! ( 1 === count( $current_filter ) && $option_is_set ) ) {
-					$link = add_query_arg( 'query_type_' . sanitize_title( str_replace( 'pa_', '', $taxonomy ) ), 'or', $link );
+					$link = add_query_arg( $query_type_key, 'or', $link );
 				}
 				$link = str_replace( '%2C', ',', $link );
 			}
@@ -516,11 +521,25 @@ class Filters extends WP_Widget {
 	 * here since availability only ever has the two fixed yes/no options.
 	 */
 	protected function get_availability_count( string $key ): int {
-		global $wpdb;
+		static $counts = [];
 
 		$stock_status = ( 'yes' === $key ) ? 'instock' : 'outofstock';
 
-		return (int) $wpdb->get_var(
+		if ( isset( $counts[ $stock_status ] ) ) {
+			return $counts[ $stock_status ];
+		}
+
+		$cache_key = 'nt_filters_availability_' . $stock_status;
+		$cached    = wp_cache_get( $cache_key, 'netivo_filters' );
+
+		if ( false !== $cached ) {
+			$counts[ $stock_status ] = (int) $cached;
+			return $counts[ $stock_status ];
+		}
+
+		global $wpdb;
+
+		$count = (int) $wpdb->get_var(
 			$wpdb->prepare(
 				"SELECT COUNT(DISTINCT p.ID) FROM {$wpdb->posts} p
 				INNER JOIN {$wpdb->prefix}wc_product_meta_lookup l ON l.product_id = p.ID
@@ -528,6 +547,11 @@ class Filters extends WP_Widget {
 				$stock_status
 			)
 		);
+
+		wp_cache_set( $cache_key, $count, 'netivo_filters', 5 * MINUTE_IN_SECONDS );
+		$counts[ $stock_status ] = $count;
+
+		return $count;
 	}
 
 	public function print_promotion_filter( $form ): void {
@@ -734,9 +758,20 @@ class Filters extends WP_Widget {
 		}
 		$query['group_by'] = 'GROUP BY brand_tt.term_id';
 
-		$results = $wpdb->get_results( implode( ' ', $query ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$sql       = implode( ' ', $query );
+		$cache_key = 'nt_filters_brand_counts_' . md5( $sql );
+		$cached    = wp_cache_get( $cache_key, 'netivo_filters' );
 
-		return array_map( 'absint', wp_list_pluck( $results, 'term_count', 'term_count_id' ) );
+		if ( is_array( $cached ) ) {
+			return $cached;
+		}
+
+		$results = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$counts  = array_map( 'absint', wp_list_pluck( $results, 'term_count', 'term_count_id' ) );
+
+		wp_cache_set( $cache_key, $counts, 'netivo_filters', 5 * MINUTE_IN_SECONDS );
+
+		return $counts;
 	}
 
     public function print_price_filter(): void {
@@ -832,7 +867,7 @@ class Filters extends WP_Widget {
 		$meta_query_sql = $meta_query->get_sql( 'post', $wpdb->posts, 'ID' );
 
 		$query           = array();
-		$query['select'] = "SELECT {$wpdb->posts}.ID";
+		$query['select'] = "SELECT COUNT(DISTINCT {$wpdb->posts}.ID)";
 		$query['from']   = "FROM {$wpdb->posts}";
 		$query['join']   = "LEFT JOIN {$wpdb->term_relationships} AS term_relationships ON {$wpdb->posts}.ID = term_relationships.object_id ";
 
@@ -888,11 +923,20 @@ class Filters extends WP_Widget {
 			}
 		}
 
-		$query = implode( ' ', $query );
+		unset( $query['group_by'] );
+		$sql = implode( ' ', $query );
 
-		$results = $wpdb->get_results( $query, ARRAY_A );
+		$cache_key = 'nt_filters_term_count_' . md5( $sql );
+		$cached    = wp_cache_get( $cache_key, 'netivo_filters' );
 
-		return count( $results );
+		if ( false !== $cached ) {
+			return (int) $cached;
+		}
+
+		$count = (int) $wpdb->get_var( $sql );
+		wp_cache_set( $cache_key, $count, 'netivo_filters', 5 * MINUTE_IN_SECONDS );
+
+		return $count;
 	}
 
 	/**
@@ -1172,7 +1216,20 @@ class Filters extends WP_Widget {
 
         $sql = apply_filters( 'woocommerce_price_filter_sql', $sql, $meta_query_sql, $tax_query_sql );
 
-        return $wpdb->get_row( $sql ); // WPCS: unprepared SQL ok.
+        $cache_key = 'nt_filters_price_' . md5( $sql );
+        $cached    = wp_cache_get( $cache_key, 'netivo_filters' );
+
+        if ( is_object( $cached ) ) {
+            return $cached;
+        }
+
+        $row = $wpdb->get_row( $sql ); // WPCS: unprepared SQL ok.
+
+        if ( is_object( $row ) ) {
+            wp_cache_set( $cache_key, $row, 'netivo_filters', 5 * MINUTE_IN_SECONDS );
+        }
+
+        return $row;
 	}
 
 	/**

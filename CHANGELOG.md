@@ -1,5 +1,11 @@
 # Changelog
 
+## Version 1.4.1
+
+- Optimized `get_term_count()` to use `SELECT COUNT(DISTINCT ...)` with `$wpdb->get_var()` instead of fetching all matching product IDs into PHP memory.
+- Added short-lived object cache (`wp_cache`, group `netivo_filters`, 5-minute TTL) for category term counts, availability counts, brand term counts, and filtered price range queries.
+- Hoisted `get_current_page_url()`, `remove_query_arg()`, `get_current_term_slug()`, and query parameter parsing outside the attribute terms loop in `get_attribute_filter()`.
+
 ## Version 1.4.0
 
 - Added a brand filter (`product_brand` taxonomy, WooCommerce core Brands). Enable it with the new "Marki" option in the widget settings. Products are filtered by WooCommerce itself via the `filter_product_brand` query arg (comma separated term IDs); the widget builds options, links and per-brand product counts scoped to the current listing (category, search, other filters).
