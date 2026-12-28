@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A Netivo WordPress module (Composer package `netivo/wc-widget-filters`) that adds a product filters widget
-for WooCommerce (category, availability, promotion, attribute, and price filters) plus an admin settings
+for WooCommerce (category, brand, availability, promotion, attribute, and price filters) plus an admin settings
 page for configuring which attribute filters show per category. It is installed as a dependency into a
 Netivo theme built on top of `netivo/wp-core` and `netivo/woocommerce` — it is not a standalone WordPress
 site and cannot be run/booted by itself.
@@ -35,7 +35,7 @@ consuming theme. On construction it:
 - Instantiates `Archive`, which hooks `posts_clauses` to apply the `filter_availability` query param
   (in-stock / out-of-stock) to the main product query via a join against `wp_wc_product_meta_lookup`.
 
-**Widget (`src/Widget/Filters.php`)** is a classic `WP_Widget`. Each filter type (category, availability,
+**Widget (`src/Widget/Filters.php`)** is a classic `WP_Widget`. Each filter type (category, brand, availability,
 promotion, attributes, price) is a `print_*_filter()` method that builds a data array and calls
 `wc_get_template('widget/filters-*.php', [...])` — the actual markup lives in
 `views/templates/widget/*.php`, not in the PHP class. Key things to know when touching this class:
@@ -53,6 +53,12 @@ promotion, attributes, price) is a `print_*_filter()` method that builds a data 
     `Automattic\WooCommerce\Internal\ProductAttributesLookup\Filterer` service from the WC container.
   - Category term counts (`get_term_count`) are computed with a hand-rolled SQL query (not `WP_Term_Query`
     counts) so they can be scoped to the current search/query context.
+- Brand filter (`print_brand_filter`) relies on WooCommerce core Brands: WC itself applies the
+  `filter_product_brand` query arg (comma separated `product_brand` term IDs) to the main product tax query
+  (`WC_Brands::update_product_query_tax_query`), so this module only builds options/links. Per-brand counts
+  (`get_brand_term_counts`) use a hand-rolled SQL based on the main tax/meta/search query with the brand
+  clause removed (OR semantics). The filter is hidden on `product_brand` archives and on AlternateCategories
+  "category + manufacturer" pages.
 - Optional integration: if the sibling module `Netivo\Module\WooCommerce\AlternateCategories` is loaded,
   category filter links/names are rewritten to an alternate "category + manufacturer" tree via
   `apply_filters('netivo/widget/filters/alternate-tree', ...)` and
@@ -94,6 +100,9 @@ directly — `dist/` is build output (though it is currently committed to the re
 - `netivo/widget/filters/availability-options` — filter the availability filter options array.
 - `netivo/widget/filters/availability-clauses` — fired (not filtered) after the `posts_clauses` mutation
   in `Archive::availability_filter`, useful as a hook point rather than a value filter.
+- `netivo/widget/filters/brand-options` — filter the brand filter options array.
+- `netivo/widget/filters/brand-visible-count` — number of most popular brands visible before "show more" (default 5).
+- `brand_filter_title` — filter the brand section heading text in the template.
 - `netivo_filters_category_title` — filter the category section heading text in the template.
 
 ## Conventions

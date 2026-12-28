@@ -1,5 +1,12 @@
 # Changelog
 
+## Version 1.4.0
+
+- Added a brand filter (`product_brand` taxonomy, WooCommerce core Brands). Enable it with the new "Marki" option in the widget settings. Products are filtered by WooCommerce itself via the `filter_product_brand` query arg (comma separated term IDs); the widget builds options, links and per-brand product counts scoped to the current listing (category, search, other filters).
+- The brand filter is hidden on brand archives and on AlternateCategories "category + manufacturer" pages.
+- `filter_product_brand` is now preserved in links of other filters.
+- New template `widget/filters-brand.php` (overridable by the theme) and new hooks: `netivo/widget/filters/brand-options`, `netivo/widget/filters/brand-visible-count`, `brand_filter_title`.
+
 ## Version 1.3.3
 
 - Fixed promotion filter giving zero results for variable products: `wc_product_meta_lookup.onsale` only reflects a variable product's own sale fields, not its variations', so the filter now uses `wc_get_product_ids_on_sale()` (which correctly resolves variable parents with an on-sale variation) instead of the raw lookup column.

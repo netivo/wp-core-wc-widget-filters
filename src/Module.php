@@ -38,6 +38,7 @@ class Module {
 			'widget/filters-attributes.php',
 			'widget/filters-availability.php',
 			'widget/filters-promotion.php',
+			'widget/filters-brand.php',
 			'widget/filters-price.php'
 		] ) ) {
 			if ( ! file_exists( $template ) ) {

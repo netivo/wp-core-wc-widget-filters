@@ -40,6 +40,9 @@ class Filters extends WP_Widget {
                     <option value="category" <?php echo ( ! empty( $values ) && in_array( 'category', $values ) ) ? 'selected' : ''; ?>>
                         Kategorie
                     </option>
+                    <option value="brand" <?php echo ( ! empty( $values ) && in_array( 'brand', $values ) ) ? 'selected' : ''; ?>>
+                        Marki
+                    </option>
                     <option value="availability" <?php echo ( ! empty( $values ) && in_array( 'availability', $values ) ) ? 'selected' : ''; ?>>
                         Dostępność
                     </option>
@@ -111,8 +114,9 @@ class Filters extends WP_Widget {
 		$show_availability = in_array( 'availability', $instance['filters'] );
 		$show_promotion    = in_array( 'promotion', $instance['filters'] );
 		$show_price        = in_array( 'price', $instance['filters'] );
+		$show_brand        = in_array( 'brand', $instance['filters'] );
 
-		if ( ! $show_categories && ! $show_attributes && ! $show_availability && ! $show_promotion && !$show_price ) {
+		if ( ! $show_categories && ! $show_attributes && ! $show_availability && ! $show_promotion && ! $show_price && ! $show_brand ) {
 			return;
 		}
 
@@ -140,6 +144,9 @@ class Filters extends WP_Widget {
         <?php endif; ?>
 			<?php if ( $show_categories ) : ?>
 				<?php $this->print_category_filter(); ?>
+			<?php endif; ?>
+			<?php if ( $show_brand ) : ?>
+				<?php $this->print_brand_filter( $form ); ?>
 			<?php endif; ?>
 			<?php if ( $show_availability ) : ?>
 				<?php $this->print_availability_filter($form); ?>
@@ -568,6 +575,170 @@ class Filters extends WP_Widget {
 		wc_get_template( 'widget/filters-promotion.php', [ 'filters' => $options, 'active_filters' => $active_filters, 'form' => $form ] );
 	}
 
+	/**
+	 * Prints the brand (product_brand) filter.
+	 *
+	 * Filtering itself is done by WooCommerce core Brands, which reads the
+	 * `filter_product_brand` query arg (comma separated term IDs) and adds it to the
+	 * main product tax query — this method only builds the options and links.
+	 *
+	 * @param bool $form Whether the widget works in submit-button mode.
+	 *
+	 * @return void
+	 */
+	public function print_brand_filter( $form ): void {
+		$taxonomy = 'product_brand';
+
+		if ( ! taxonomy_exists( $taxonomy ) ) {
+			return;
+		}
+
+		// On a brand archive the listing is already narrowed to a single brand.
+		if ( is_tax( $taxonomy ) ) {
+			return;
+		}
+
+		// Same for AlternateCategories "category + manufacturer" pages.
+		if ( apply_filters( 'netivo/widget/filters/alternate-tree', $this->is_alternate_category ) && is_product_category() && ! empty( get_query_var( 'manufacturer' ) ) ) {
+			return;
+		}
+
+		$terms = get_terms( [
+			'taxonomy'   => $taxonomy,
+			'hide_empty' => true,
+			'orderby'    => 'name',
+			'order'      => 'ASC',
+		] );
+
+		if ( empty( $terms ) || is_wp_error( $terms ) ) {
+			return;
+		}
+
+		$term_counts    = $this->get_brand_term_counts( wp_list_pluck( $terms, 'term_id' ) );
+		$current_values = $this->get_chosen_brands();
+		$base_link      = remove_query_arg( 'filter_product_brand', $this->get_current_page_url() );
+
+		// The most popular brands are visible by default, the rest is behind "show more".
+		$visible_count = (int) apply_filters( 'netivo/widget/filters/brand-visible-count', 5 );
+		$sorted_counts = $term_counts;
+		arsort( $sorted_counts );
+		$top_brands = array_slice( $sorted_counts, 0, $visible_count, true );
+
+		$options = [];
+		foreach ( $terms as $term ) {
+			if ( empty( $term_counts[ $term->term_id ] ) ) {
+				continue;
+			}
+
+			$option_is_set = in_array( $term->term_id, $current_values, true );
+
+			// Toggle the current term in the list of chosen brands.
+			$new_values = $option_is_set ? array_diff( $current_values, [ $term->term_id ] ) : array_merge( $current_values, [ $term->term_id ] );
+			sort( $new_values );
+
+			$link = $base_link;
+			if ( ! empty( $new_values ) ) {
+				$link = add_query_arg( 'filter_product_brand', implode( ',', $new_values ), $link );
+				$link = str_replace( '%2C', ',', $link );
+			}
+
+			$options[] = [
+				'id'     => $term->term_id,
+				'slug'   => $term->slug,
+				'name'   => $term->name,
+				'link'   => esc_url( $link ),
+				'count'  => $term_counts[ $term->term_id ],
+				'is_set' => $option_is_set,
+				'active' => ( $option_is_set || array_key_exists( $term->term_id, $top_brands ) ),
+			];
+		}
+
+		$options = apply_filters( 'netivo/widget/filters/brand-options', $options );
+
+		if ( empty( $options ) ) {
+			return;
+		}
+
+		wc_get_template( 'widget/filters-brand.php', [
+			'filters' => [
+				'options'        => $options,
+				'options_active' => array_values( array_filter( $options, fn( $o ) => $o['is_set'] ) ),
+				'has_hidden'     => ! empty( array_filter( $options, fn( $o ) => ! $o['active'] ) ),
+			],
+			'form'    => $form,
+		] );
+	}
+
+	/**
+	 * Returns brand term IDs chosen in the `filter_product_brand` query arg.
+	 *
+	 * @return int[]
+	 */
+	protected function get_chosen_brands(): array {
+		if ( empty( $_GET['filter_product_brand'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return [];
+		}
+
+		$values = array_map( 'absint', explode( ',', wc_clean( wp_unslash( $_GET['filter_product_brand'] ) ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+		return array_values( array_unique( array_filter( $values ) ) );
+	}
+
+	/**
+	 * Counts products per brand in the current listing context (category, search,
+	 * other tax/meta filters). The brand clause itself is removed from the main tax
+	 * query, so brands combine with OR — the count shows what you get after adding
+	 * the brand to the selection.
+	 *
+	 * Based on WC_Widget_Brand_Nav::get_filtered_term_product_counts().
+	 *
+	 * @param int[] $term_ids Brand term IDs.
+	 *
+	 * @return array<int,int> Map of term_id => product count.
+	 */
+	protected function get_brand_term_counts( array $term_ids ): array {
+		global $wpdb;
+
+		if ( empty( $term_ids ) ) {
+			return [];
+		}
+
+		$tax_query = WC_Query::get_main_tax_query();
+		foreach ( $tax_query as $key => $query ) {
+			if ( is_array( $query ) && isset( $query['taxonomy'] ) && 'product_brand' === $query['taxonomy'] ) {
+				unset( $tax_query[ $key ] );
+			}
+		}
+
+		$meta_query     = new WP_Meta_Query( WC_Query::get_main_meta_query() );
+		$tax_query      = new WP_Tax_Query( $tax_query );
+		$meta_query_sql = $meta_query->get_sql( 'post', $wpdb->posts, 'ID' );
+		$tax_query_sql  = $tax_query->get_sql( $wpdb->posts, 'ID' );
+		$search_sql     = WC_Query::get_main_search_query_sql();
+
+		$query             = [];
+		$query['select']   = "SELECT COUNT( DISTINCT {$wpdb->posts}.ID ) AS term_count, brand_tt.term_id AS term_count_id";
+		$query['from']     = "FROM {$wpdb->posts}";
+		$query['join']     = "
+			INNER JOIN {$wpdb->term_relationships} AS brand_tr ON {$wpdb->posts}.ID = brand_tr.object_id
+			INNER JOIN {$wpdb->term_taxonomy} AS brand_tt ON brand_tr.term_taxonomy_id = brand_tt.term_taxonomy_id AND brand_tt.taxonomy = 'product_brand'
+			" . $tax_query_sql['join'] . $meta_query_sql['join'];
+		$query['where']    = "
+			WHERE {$wpdb->posts}.post_type IN ( 'product' )
+			AND {$wpdb->posts}.post_status = 'publish'
+			" . $tax_query_sql['where'] . $meta_query_sql['where'] . '
+			AND brand_tt.term_id IN (' . implode( ',', array_map( 'absint', $term_ids ) ) . ')
+		';
+		if ( $search_sql ) {
+			$query['where'] .= ' AND ' . $search_sql;
+		}
+		$query['group_by'] = 'GROUP BY brand_tt.term_id';
+
+		$results = $wpdb->get_results( implode( ' ', $query ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+		return array_map( 'absint', wp_list_pluck( $results, 'term_count', 'term_count_id' ) );
+	}
+
     public function print_price_filter(): void {
         $prices = $this->get_filtered_price();
         if( ! empty( $prices->min_price ) && ! empty( $prices->max_price ) ) {
@@ -940,6 +1111,11 @@ class Filters extends WP_Widget {
 		}
 		if ( isset( $_GET['filter_promotion'] ) ) {
 			$link = add_query_arg( 'filter_promotion', wc_clean( wp_unslash( $_GET['filter_promotion'] ) ), $link );
+		}
+		// Brand filter (applied to the product query by WooCommerce core Brands).
+		$chosen_brands = $this->get_chosen_brands();
+		if ( ! empty( $chosen_brands ) ) {
+			$link = add_query_arg( 'filter_product_brand', implode( ',', $chosen_brands ), $link );
 		}
 
 		// All current filters.
