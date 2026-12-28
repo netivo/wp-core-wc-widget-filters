@@ -26,25 +26,27 @@ defined( 'ABSPATH' ) || exit;
                         <input type="hidden"
                                name="<?= 'query_type_' . sanitize_title( str_replace( 'pa_', '', $filter['taxonomy'] ) ); ?>"
                                value="or"/>
-                        <?php $current_options_count = 0; ?>
-                        <?php foreach ( $filter['options_all'] as $term ): ?>
-                            <div class="netivo-filters__term" role="none"
-                                 style="<?= ( ! $term['active'] ) ? 'display: none;' : ''; ?>" <?= ( ! $term['active'] ) ? 'data-element="hidden-options-container"' : ''; ?>>
-                                <input type="checkbox" value="<?= $term['slug']; ?>" role="menuitemcheckbox"
-                                       aria-labelledby="tl-<?= $term['id']; ?>"
-                                       data-link="<?php echo $term['link']; ?>" id="t-<?= $term['id']; ?>"
-                                       data-element="checkbox"
-                                       class="form__checkbox" <?= ( $term['is_set'] ) ? 'checked' : ''; ?>/>
-                                <label class="netivo-filters__term-name" for="t-<?= $term['id']; ?>"
-                                       id="tl-<?= $term['id']; ?>">
-                                    <?= $term['name']; ?> (<?php echo $term['count']; ?>)
-                                </label>
-                            </div>
-                            <?php if ( ! $term['is_set'] ) {
-                                $current_options_count ++;
-                            } ?>
+                        <?php
+                        $hidden_options = [];
+                        foreach ( $filter['options_all'] as $term ) :
+                            if ( ! $term['active'] ) {
+                                $hidden_options[] = [
+                                    'id'    => (int) $term['id'],
+                                    'value' => (string) $term['slug'],
+                                    'name'  => html_entity_decode( (string) $term['name'], ENT_QUOTES, 'UTF-8' ),
+                                    'count' => (int) $term['count'],
+                                    'link'  => html_entity_decode( (string) $term['link'], ENT_QUOTES, 'UTF-8' ),
+                                    'set'   => ! empty( $term['is_set'] ),
+                                ];
+                                continue;
+                            }
+                            ?>
+                            <div class="netivo-filters__term" role="none"><input type="checkbox" value="<?= esc_attr( $term['slug'] ); ?>" role="menuitemcheckbox" aria-labelledby="tl-<?= esc_attr( $term['id'] ); ?>" data-link="<?= $term['link']; ?>" id="t-<?= esc_attr( $term['id'] ); ?>" data-element="checkbox" class="form__checkbox" <?= ( $term['is_set'] ) ? 'checked' : ''; ?>/><label class="netivo-filters__term-name" for="t-<?= esc_attr( $term['id'] ); ?>" id="tl-<?= esc_attr( $term['id'] ); ?>"><?= $term['name']; ?> (<?php echo (int) $term['count']; ?>)</label></div>
                         <?php endforeach; ?>
-                        <?php if ( $filter['count_show'] < $filter['filter_option_count'] ): ?>
+                        <?php if ( ! empty( $hidden_options ) ) : ?>
+                            <script type="application/json" data-element="hidden-options-data" data-option-type="attribute"><?= str_replace( '</', '<\/', wp_json_encode( $hidden_options, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ); ?></script>
+                        <?php endif; ?>
+                        <?php if ( ! empty( $hidden_options ) || $filter['count_show'] < $filter['filter_option_count'] ) : ?>
                             <a href="" class="netivo-filters__attributes-show-more"
                                data-element="hidden-options-button"
                                aria-live="polite"

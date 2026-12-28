@@ -1,5 +1,11 @@
 # Changelog
 
+## Version 1.4.2
+
+- Reduced filter sidebar HTML and initial DOM size by storing hidden attribute and brand filter options in compact JSON (`<script type="application/json" data-element="hidden-options-data">`) and lazily rendering their DOM nodes on first click of "Pokaż więcej".
+- Switched `LinkFilter` and `AttributeFilter` to event delegation so lazily rendered checkboxes work without re-binding listeners.
+- Compacted markup for visible filter options in `filters-attributes.php` and `filters-brand.php` and rebuilt `dist/netivo-woocommerce-filters.js`.
+
 ## Version 1.4.1
 
 - Optimized `get_term_count()` to use `SELECT COUNT(DISTINCT ...)` with `$wpdb->get_var()` instead of fetching all matching product IDs into PHP memory.
